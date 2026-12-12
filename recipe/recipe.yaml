@@ -2,8 +2,8 @@ schema_version: 1
 
 context:
   name: lfortran
-  version: "0.69.0"
-  llvm_version: "21.1.7"
+  version: "0.70.0"
+  llvm_version: "22.1.8"
 
 recipe:
   name: ${{ name|lower }}-split
@@ -11,11 +11,7 @@ recipe:
 
 source:
   - url: https://github.com/lfortran/lfortran/releases/download/v${{ version }}/${{ name }}-${{ version }}.tar.gz
-    sha256: d403dd190819f03b53ee2a2d0f1bc39e33a95f220fe43eaaa466ecdb5a2f060d
-    patches:
-      # test_llvm.cpp calls pthread_getattr_default_np, which the glibc 2.17
-      # sysroot does not declare. To be upstreamed into LFortran.
-      - patches/0001-tests-skip-default-stack-np-before-glibc-2.18.patch
+    sha256: 1febdc0ada92518deb260a90ed5b8c61702855522788b96535b233e33916b741
   - git: https://github.com/emscripten-core/emsdk.git
     rev: "6.0.9"
     target_directory: emsdk
@@ -46,6 +42,10 @@ outputs:
           then: xeus-zmq =4.0.0
         - if: build_platform != target_platform
           then: llvmdev =${{ llvm_version }}
+        # The native build links LLD into lfortran. The host package is the
+        # target architecture, so a cross build needs the build-platform LLD.
+        - if: build_platform != target_platform and not win
+          then: lld =${{ llvm_version }}
         - if: build_platform != target_platform
           then: nlohmann_json =3.12.0
         - if: build_platform != target_platform
@@ -61,21 +61,19 @@ outputs:
         - xeus =6.0.1
         - xeus-zmq =4.0.0
         - llvmdev =${{ llvm_version }}
+        # Linux and macOS link LLD into the driver. Windows keeps link.exe.
+        - if: not win
+          then: lld =${{ llvm_version }}
         - if: linux
           then: libunwind =1.7.2
         - nlohmann_json =3.12.0
         - zlib
         - zstd-static =1.5.7
       run:
-        # lfortran invokes `clang` at run time only as a linker driver to link
-        # user objects against the prebuilt runtime (src/bin/lfortran.cpp). No
-        # ABI coupling to the LLVM lfortran was built against, so a lower bound
-        # suffices; an exact pin made lfortran unsolvable next to newer LLVM
-        # toolchains (see PR #141). Override via `--linker`/`LFORTRAN_LINKER`.
-        # Not needed on Windows: default target is x86_64-pc-windows-msvc,
-        # linking is driven by MSVC's link.exe.
-        - if: not win
-          then: clang >=21
+        # Linux and macOS link with the LLD built into lfortran, so clang is
+        # not a runtime dependency. `--linker` uses a compiler the user
+        # installed. Metal compiles with Apple clang, which Conda does not
+        # ship. Windows links with link.exe.
         # Windows links zstd dynamically (unix links it statically), so a run
         # dep is required there; the 1.5.x ABI is stable, hence a range, not =.
         - if: win

@@ -4,6 +4,6 @@ MACOSX_SDK_VERSION:        # [osx and x86_64]
 # nodejs is only a build-time tool (emsdk/WASM) and does not affect the
 # resulting package, so we build against a single version instead of every
 # nodejs in the global pinning. This also avoids icu/libxml2 conflicts
-# between nodejs and llvmdev 21 in the osx-arm64 cross-compile.
+# between nodejs and llvmdev 22 in the osx-arm64 cross-compile.
 nodejs:
   - "24"

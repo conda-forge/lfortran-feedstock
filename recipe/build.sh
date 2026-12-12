@@ -35,6 +35,11 @@ if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" == 1 ]]; then
 
     export LDFLAGS=${LDFLAGS//$PREFIX/$BUILD_PREFIX}
 
+    # CMake searches $CONDA_PREFIX for LLD before CMAKE_PREFIX_PATH.
+    # conda-build activates the host prefix, which holds the target-arch
+    # LLD. The native compiler must link the build-platform LLD.
+    export CONDA_PREFIX=$BUILD_PREFIX
+
     mkdir build-native
     cd build-native
 
