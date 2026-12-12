@@ -70,15 +70,10 @@ outputs:
         - zlib
         - zstd-static =1.5.7
       run:
-        # Linux and macOS link with the LLD built into lfortran. `clang` is
-        # still the external driver for `--linker`/`LFORTRAN_LINKER`, and for
-        # the GPU Metal compile. No ABI coupling to the LLVM lfortran was
-        # built against, so a lower bound suffices; an exact pin made lfortran
-        # unsolvable next to newer LLVM toolchains (see PR #141). Not needed
-        # on Windows: default target is x86_64-pc-windows-msvc, linking is
-        # driven by MSVC's link.exe.
-        - if: not win
-          then: clang >=21
+        # Linux and macOS link with the LLD built into lfortran, so clang is
+        # not a runtime dependency. `--linker` uses a compiler the user
+        # installed. Metal compiles with Apple clang, which Conda does not
+        # ship. Windows links with link.exe.
         # Windows links zstd dynamically (unix links it statically), so a run
         # dep is required there; the 1.5.x ABI is stable, hence a range, not =.
         - if: win
