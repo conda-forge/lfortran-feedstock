@@ -12,12 +12,29 @@ recipe:
 source:
   - url: https://github.com/lfortran/lfortran/releases/download/v${{ version }}/${{ name }}-${{ version }}.tar.gz
     sha256: 1febdc0ada92518deb260a90ed5b8c61702855522788b96535b233e33916b741
+    patches:
+      # Static xeus/zlib/zstd link and a -DWITH_LIBUNWIND=no opt-out.
+      # Upstream this with the next LFortran release.
+      - patches/0001-static-runtime-deps.patch
   - git: https://github.com/emscripten-core/emsdk.git
     rev: "6.0.9"
     target_directory: emsdk
+  # Private static archives. libsodium is ISC and libzmq is MPL-2.0. Both are
+  # linked into the BSD-licensed driver and are not installed as files.
+  # libcrypto.a comes from libopenssl-static (Apache-2.0) the same way.
+  - if: unix
+    then:
+      url: https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz
+      sha256: adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
+      target_directory: static-src/libsodium
+  - if: unix
+    then:
+      url: https://github.com/zeromq/libzmq/releases/download/v4.3.5/zeromq-4.3.5.tar.gz
+      sha256: 6653ef5910f17954861fe72332e68b03ca6e4d9c7160eb3a8de5a5a913bfab43
+      target_directory: static-src/zeromq
 
 build:
-  number: 0
+  number: 1
 
 outputs:
   - package:
@@ -36,6 +53,10 @@ outputs:
         - cmake =3.29.6
         - if: unix
           then: make =4.4.1
+        - if: unix
+          then: pkg-config
+        - if: unix
+          then: gnuconfig
         - if: build_platform != target_platform
           then: xeus =6.0.1
         - if: build_platform != target_platform
@@ -52,8 +73,6 @@ outputs:
           then: zlib
         - if: build_platform != target_platform
           then: zstd-static =1.5.7
-        - if: linux and build_platform != target_platform
-          then: libunwind =1.7.2
         - nodejs
         # Adding >=3.10 on Python to prevent generating a build matrix for all Python versions
         - python >=3.10
@@ -64,8 +83,14 @@ outputs:
         # Linux and macOS link LLD into the driver. Windows keeps link.exe.
         - if: not win
           then: lld =${{ llvm_version }}
+        # libcrypto.a. Pin 3.6.5: xeus-zmq requires openssl <4, and 4.x is
+        # the current libopenssl-static.
+        - if: unix
+          then: libopenssl-static =3.6.5
+        # libuuid.a. The shared libuuid package is not a direct host
+        # dependency, so its run export is not recorded.
         - if: linux
-          then: libunwind =1.7.2
+          then: libuuid-static
         - nlohmann_json =3.12.0
         - zlib
         - zstd-static =1.5.7
@@ -78,6 +103,25 @@ outputs:
         # dep is required there; the 1.5.x ABI is stable, hence a range, not =.
         - if: win
           then: zstd >=1.5.6,<1.6
+      # Unix links these statically. Windows keeps the shared libraries, so
+      # their run exports stay. Ignoring a package that is not a direct
+      # dependency is a no-op.
+      ignore_run_exports:
+        from_package:
+          - if: unix
+            then: xeus
+          - if: unix
+            then: xeus-zmq
+          - if: unix
+            then: zlib
+          - if: unix
+            then: libopenssl-static
+          - if: unix
+            then: openssl
+          - if: unix
+            then: libuuid
+          - if: unix
+            then: libuuid-static
     tests:
       - package_contents:
           bin:

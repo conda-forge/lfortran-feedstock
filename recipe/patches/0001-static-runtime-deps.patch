@@ -1,0 +1,130 @@
+Subject: [PATCH] Link xeus and the compression libraries statically
+
+The Linux driver link line used -lz and -lzstd, which select the shared
+libraries even when the finders preferred the static archives. The xeus
+imported targets always pull the shared xeus library. This adds an opt-in
+static xeus link and lets -DWITH_LIBUNWIND=no win over the Linux force,
+so a package can keep only the system runtime libraries.
+
+The conda-forge lfortran package carries this until it is upstreamed.
+
+diff -ruN old/CMakeLists.txt new/CMakeLists.txt
+--- old/CMakeLists.txt	2026-12-12 11:40:47.470822253 -0700
++++ new/CMakeLists.txt	2026-12-12 11:40:47.484004722 -0700
+@@ -379,8 +379,13 @@
+         message(STATUS "ZLIB LIBRARY PATH: ${mypath}")
+     endif()
+     set(HAVE_LFORTRAN_LLVM yes)
++    # _Unwind_Backtrace and _Unwind_GetIP in the static LLVM Support archive
++    # resolve from libgcc. -DWITH_LIBUNWIND=no keeps that and skips libunwind.
++    # The default for an unspecified option stays on.
+     if(CMAKE_SYSTEM_NAME MATCHES "Linux" AND LLVM_VERSION_MAJOR GREATER_EQUAL 12)
+-        set(WITH_LIBUNWIND_FORCE yes)
++        if(NOT DEFINED WITH_LIBUNWIND OR WITH_LIBUNWIND)
++            set(WITH_LIBUNWIND_FORCE yes)
++        endif()
+     endif()
+ 
+     # The driver links ELF executables itself with LLD. Windows keeps its
+@@ -472,6 +477,13 @@
+ 
+ # XEUS (Fortran kernel)
+ set(WITH_XEUS no CACHE BOOL "Build with XEUS support")
++# The imported xeus-static target still links the shared xeus library, so the
++# driver links the archives by path when this is on. LFORTRAN_STATIC_XEUS_LIBS
++# holds the extra archives (libzmq, libsodium, libcrypto, and on Linux libuuid).
++set(LFORTRAN_LINK_STATIC_XEUS no CACHE BOOL
++    "Link xeus and xeus-zmq as static archives")
++set(LFORTRAN_STATIC_XEUS_LIBS "" CACHE STRING
++    "Extra absolute archive paths for a static xeus link, separated by semicolons")
+ if (WITH_XEUS)
+     find_package(xeus 5.0.0 REQUIRED)
+     find_package(xeus-zmq 3.0.0 REQUIRED)
+@@ -644,6 +656,7 @@
+ message("USE_DYNAMIC_ZSTD: ${USE_DYNAMIC_ZSTD}")
+ message("WITH_MLIR: ${WITH_MLIR}")
+ message("WITH_XEUS: ${WITH_XEUS}")
++message("LFORTRAN_LINK_STATIC_XEUS: ${LFORTRAN_LINK_STATIC_XEUS}")
+ message("WITH_JSON: ${WITH_JSON}")
+ message("WITH_LSP: ${WITH_LSP}")
+ message("WITH_FMT: ${WITH_FMT}")
+diff -ruN old/src/bin/CMakeLists.txt new/src/bin/CMakeLists.txt
+--- old/src/bin/CMakeLists.txt	2026-12-12 11:40:47.471562271 -0700
++++ new/src/bin/CMakeLists.txt	2026-12-12 11:40:47.484121361 -0700
+@@ -117,8 +117,19 @@
+             string(APPEND _lld_group ",${_llvm_archive}")
+         endforeach()
+         # LLD and LLVM Support need these. They are not part of libLLVM.
+-        foreach(_syslib z zstd pthread dl m rt)
+-            string(APPEND _lld_group ",-l${_syslib}")
++        # -lz and -lzstd search the shared library first and undo the static
++        # finders, so use the archive path when one was selected. A comma in
++        # that path would break this single -Wl group.
++        set(_zlib_link "-lz")
++        if(ZLIB_LIBRARY MATCHES "\\.(a|lib)$")
++            set(_zlib_link "${ZLIB_LIBRARY}")
++        endif()
++        set(_zstd_link "-lzstd")
++        if(zstd_LIBRARY MATCHES "\\.(a|lib)$")
++            set(_zstd_link "${zstd_LIBRARY}")
++        endif()
++        foreach(_syslib IN ITEMS "${_zlib_link}" "${_zstd_link}" "-lpthread" "-ldl" "-lm" "-lrt")
++            string(APPEND _lld_group ",${_syslib}")
+         endforeach()
+         string(APPEND _lld_group ",--end-group")
+         target_link_libraries(lfortran "${_lld_group}")
+diff -ruN old/src/lfortran/CMakeLists.txt new/src/lfortran/CMakeLists.txt
+--- old/src/lfortran/CMakeLists.txt	2026-12-12 11:40:47.472096533 -0700
++++ new/src/lfortran/CMakeLists.txt	2026-12-12 11:40:47.484167457 -0700
+@@ -110,7 +110,50 @@
+     target_link_libraries(lfortran_lib p::libunwind)
+ endif()
+ if (WITH_XEUS)
+-    target_link_libraries(lfortran_lib xeus xeus-zmq)
++    if (LFORTRAN_LINK_STATIC_XEUS)
++        # Do not link the imported static targets. xeus-zmq-static's interface
++        # pulls the shared xeus library, and the shared libzmq and libcrypto.
++        foreach(_xeus_target xeus-zmq-static xeus-static)
++            if (NOT TARGET ${_xeus_target})
++                message(FATAL_ERROR
++                    "LFORTRAN_LINK_STATIC_XEUS requires the ${_xeus_target} CMake target")
++            endif()
++            get_target_property(_xeus_defs ${_xeus_target} INTERFACE_COMPILE_DEFINITIONS)
++            if (_xeus_defs)
++                target_compile_definitions(lfortran_lib PRIVATE ${_xeus_defs})
++            endif()
++            get_target_property(_xeus_includes ${_xeus_target} INTERFACE_INCLUDE_DIRECTORIES)
++            if (_xeus_includes)
++                target_include_directories(lfortran_lib PRIVATE ${_xeus_includes})
++            endif()
++        endforeach()
++        if (TARGET nlohmann_json::nlohmann_json)
++            target_link_libraries(lfortran_lib nlohmann_json::nlohmann_json)
++        endif()
++        # xeus-zmq before xeus. One group, so the single-pass linker resolves
++        # the static xeus dependencies (libzmq, libsodium, libcrypto, libuuid).
++        set(_xeus_static_libs
++            $<TARGET_FILE:xeus-zmq-static>
++            $<TARGET_FILE:xeus-static>
++            ${LFORTRAN_STATIC_XEUS_LIBS}
++        )
++        if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
++            target_link_libraries(lfortran_lib
++                "-Wl,--start-group"
++                ${_xeus_static_libs}
++                "-Wl,--end-group")
++        else()
++            target_link_libraries(lfortran_lib ${_xeus_static_libs})
++            if (APPLE)
++                # xeus uses CFUUID. libcrypto.a calls CCRandomGenerateBytes.
++                target_link_libraries(lfortran_lib
++                    "-framework CoreFoundation"
++                    "-framework Security")
++            endif()
++        endif()
++    else()
++        target_link_libraries(lfortran_lib xeus xeus-zmq)
++    endif()
+ endif()
+ if (WITH_LLVM AND WIN32)
+     target_link_libraries(lfortran_lib ws2_32)

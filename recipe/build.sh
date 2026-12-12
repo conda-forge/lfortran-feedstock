@@ -17,6 +17,79 @@ popd
 
 export EMSDK_PYTHON=$BUILD_PREFIX/bin/python
 
+# Private static archives for the shipped driver. conda-forge's libsodium and
+# zeromq packages are shared-only, and the shared zeromq build also links
+# krb5. These archives are not installed into the package.
+STATIC_PREFIX="${SRC_DIR}/static-prefix"
+mkdir -p "${STATIC_PREFIX}"
+
+copy_conda_gnuconfig() {
+  if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" != 1 ]]; then
+    return
+  fi
+  local dest
+  for dest in build-aux config .; do
+    if [[ -f "${dest}/config.sub" ]]; then
+      cp "${BUILD_PREFIX}/share/gnuconfig/config.guess" "${dest}/config.guess"
+      cp "${BUILD_PREFIX}/share/gnuconfig/config.sub" "${dest}/config.sub"
+    fi
+  done
+}
+
+build_static_autotools() {
+  local src_dir="$1"
+  shift
+  pushd "${src_dir}"
+  copy_conda_gnuconfig
+  local cross_args=""
+  if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" == 1 ]]; then
+    cross_args="--host=${HOST} --build=${BUILD}"
+  fi
+  # shellcheck disable=SC2086
+  ./configure \
+      --prefix="${STATIC_PREFIX}" \
+      --libdir="${STATIC_PREFIX}/lib" \
+      --disable-shared \
+      --enable-static \
+      ${cross_args} \
+      "$@"
+  make -j"${CPU_COUNT}"
+  make install
+  popd
+}
+
+build_static_autotools "${SRC_DIR}/static-src/libsodium"
+
+# --with-libsodium must be exactly "yes"; a prefix makes configure ignore it.
+# Point the link test at the archive so the host prefix's libsodium.so, pulled
+# in by xeus-zmq, is not selected.
+export sodium_CFLAGS="-I${STATIC_PREFIX}/include"
+# A path to libsodium.a is absorbed into libzmq.a by libtool, which GNU ld
+# then rejects. -L/-l leaves the sodium symbols undefined in libzmq.a. The
+# driver links libsodium.a by full path afterwards.
+export sodium_LIBS="-L${STATIC_PREFIX}/lib -lsodium"
+build_static_autotools "${SRC_DIR}/static-src/zeromq" \
+    --disable-Werror \
+    --disable-drafts \
+    --with-libsodium \
+    --disable-libsodium_randombytes_close
+unset sodium_CFLAGS
+unset sodium_LIBS
+
+test -f "${STATIC_PREFIX}/lib/libsodium.a"
+test -f "${STATIC_PREFIX}/lib/libzmq.a"
+test -f "${PREFIX}/lib/libcrypto.a"
+test -f "${PREFIX}/lib/libz.a"
+test -f "${PREFIX}/lib/libzstd.a"
+test -f "${PREFIX}/lib/libxeus.a"
+test -f "${PREFIX}/lib/libxeus-zmq.a"
+
+STATIC_XEUS_LIBS="${STATIC_PREFIX}/lib/libzmq.a;${STATIC_PREFIX}/lib/libsodium.a;${PREFIX}/lib/libcrypto.a"
+if [[ "${target_platform}" == linux-* ]]; then
+  test -f "${PREFIX}/lib/libuuid.a"
+  STATIC_XEUS_LIBS="${STATIC_XEUS_LIBS};${PREFIX}/lib/libuuid.a"
+fi
+
 if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" == 1 ]]; then
   WRT=no
   (
@@ -59,6 +132,7 @@ if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" == 1 ]]; then
         -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
         -DWITH_LLVM=yes \
         -DWITH_LLVM_STACKTRACE=no \
+        -DWITH_LIBUNWIND=no \
         -DWITH_LSP=yes \
         -DWITH_XEUS=yes \
         -DWITH_RUNTIME_LIBRARY=yes \
@@ -82,8 +156,11 @@ cmake ${CMAKE_ARGS} \
     -DCMAKE_PREFIX_PATH=$PREFIX \
     -DWITH_LLVM=yes \
     -DWITH_LLVM_STACKTRACE=no \
+    -DWITH_LIBUNWIND=no \
     -DWITH_LSP=yes \
     -DWITH_XEUS=yes \
+    -DLFORTRAN_LINK_STATIC_XEUS=yes \
+    -DLFORTRAN_STATIC_XEUS_LIBS="${STATIC_XEUS_LIBS}" \
     -DWITH_RUNTIME_LIBRARY=$WRT \
     -DWITH_RUNTIME_STACKTRACE=yes \
     -DWITH_TARGET_WASM=yes \
