@@ -3,7 +3,7 @@ schema_version: 1
 context:
   name: lfortran
   version: "0.70.0"
-  llvm_version: "21.1.7"
+  llvm_version: "22.1.8"
 
 recipe:
   name: ${{ name|lower }}-split

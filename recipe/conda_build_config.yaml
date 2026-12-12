@@ -1,18 +1,9 @@
 MACOSX_SDK_VERSION:        # [osx and x86_64]
   - "11.0"                 # [osx and x86_64]
 
-# llvmdev and lld are 21.1.7. The osx-arm64 cross build installs them into
-# the build environment next to the conda-forge compiler, and clang 22
-# cannot be solved together with llvmdev 21. Stay on the clang that matches
-# this LLVM.
-c_compiler_version:        # [osx]
-  - "21"                   # [osx]
-cxx_compiler_version:      # [osx]
-  - "21"                   # [osx]
-
 # nodejs is only a build-time tool (emsdk/WASM) and does not affect the
 # resulting package, so we build against a single version instead of every
 # nodejs in the global pinning. This also avoids icu/libxml2 conflicts
-# between nodejs and llvmdev 21 in the osx-arm64 cross-compile.
+# between nodejs and llvmdev 22 in the osx-arm64 cross-compile.
 nodejs:
   - "24"
