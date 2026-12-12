@@ -42,6 +42,10 @@ outputs:
           then: xeus-zmq =4.0.0
         - if: build_platform != target_platform
           then: llvmdev =${{ llvm_version }}
+        # The native build links LLD into lfortran. The host package is the
+        # target architecture, so a cross build needs the build-platform LLD.
+        - if: build_platform != target_platform and not win
+          then: lld =${{ llvm_version }}
         - if: build_platform != target_platform
           then: nlohmann_json =3.12.0
         - if: build_platform != target_platform
@@ -57,19 +61,22 @@ outputs:
         - xeus =6.0.1
         - xeus-zmq =4.0.0
         - llvmdev =${{ llvm_version }}
+        # Linux and macOS link LLD into the driver. Windows keeps link.exe.
+        - if: not win
+          then: lld =${{ llvm_version }}
         - if: linux
           then: libunwind =1.7.2
         - nlohmann_json =3.12.0
         - zlib
         - zstd-static =1.5.7
       run:
-        # lfortran invokes `clang` at run time only as a linker driver to link
-        # user objects against the prebuilt runtime (src/bin/lfortran.cpp). No
-        # ABI coupling to the LLVM lfortran was built against, so a lower bound
-        # suffices; an exact pin made lfortran unsolvable next to newer LLVM
-        # toolchains (see PR #141). Override via `--linker`/`LFORTRAN_LINKER`.
-        # Not needed on Windows: default target is x86_64-pc-windows-msvc,
-        # linking is driven by MSVC's link.exe.
+        # Linux and macOS link with the LLD built into lfortran. `clang` is
+        # still the external driver for `--linker`/`LFORTRAN_LINKER`, and for
+        # the GPU Metal compile. No ABI coupling to the LLVM lfortran was
+        # built against, so a lower bound suffices; an exact pin made lfortran
+        # unsolvable next to newer LLVM toolchains (see PR #141). Not needed
+        # on Windows: default target is x86_64-pc-windows-msvc, linking is
+        # driven by MSVC's link.exe.
         - if: not win
           then: clang >=21
         # Windows links zstd dynamically (unix links it statically), so a run
