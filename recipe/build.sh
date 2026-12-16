@@ -34,6 +34,7 @@ if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" == 1 ]]; then
     unset CPPFLAGS
 
     export LDFLAGS=${LDFLAGS//$PREFIX/$BUILD_PREFIX}
+    unset LFORTRAN_COMPILER_RT_DIR
 
     # CMake searches $CONDA_PREFIX for LLD before CMAKE_PREFIX_PATH.
     # conda-build activates the host prefix, which holds the target-arch
@@ -59,6 +60,7 @@ if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" == 1 ]]; then
         -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
         -DWITH_LLVM=yes \
         -DWITH_LLVM_STACKTRACE=no \
+        -DWITH_LIBUNWIND=no \
         -DWITH_LSP=yes \
         -DWITH_XEUS=yes \
         -DWITH_RUNTIME_LIBRARY=yes \
@@ -75,11 +77,38 @@ fi
 mkdir build
 cd build
 export LFORTRAN_CC=${CC}
+LINUX_STATIC_ARGS=""
+if [[ "${target_platform:-}" == linux-* ]]; then
+  LFORTRAN_COMPILER_RT_DIR="$(echo "${BUILD_PREFIX}"/lib/clang/*/lib/linux)"
+  if [[ ! -d "${LFORTRAN_COMPILER_RT_DIR}" ]]; then
+    echo "error: compiler-rt directory not found under ${BUILD_PREFIX}/lib/clang/*/lib/linux" >&2
+    exit 1
+  fi
+  export LFORTRAN_COMPILER_RT_DIR
+
+  # Build static libsodium.a and libuuid.a into a build-only prefix so they are
+  # linked statically into lfortran and never shipped in $PREFIX.
+  STATIC_DEPS="${SRC_DIR}/_static_deps"
+  mkdir -p "${STATIC_DEPS}"
+  pushd "${SRC_DIR}/thirdparty/libsodium"
+    ./configure --prefix="${STATIC_DEPS}" --enable-static --disable-shared --with-pic --host="${HOST}"
+    make -j"${CPU_COUNT}"
+    make install
+  popd
+  pushd "${SRC_DIR}/thirdparty/libuuid"
+    CFLAGS="${CFLAGS} -D_GNU_SOURCE -Wno-implicit-function-declaration" ./configure --prefix="${STATIC_DEPS}" --enable-static --disable-shared --with-pic --host="${HOST}"
+    make -j"${CPU_COUNT}"
+    make install
+  popd
+
+  LINUX_STATIC_ARGS="-DUSE_DYNAMIC_XEUS=no -DLFORTRAN_STATIC_LIBSTDCXX=yes -DWITH_LIBUNWIND=no -DCMAKE_FIND_ROOT_PATH=${STATIC_DEPS};${PREFIX};${BUILD_PREFIX}/${HOST}/sysroot"
+fi
 cmake ${CMAKE_ARGS} \
+    ${LINUX_STATIC_ARGS} \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_FLAGS_RELEASE="-Wall -Wextra -O3 -funroll-loops -DNDEBUG" \
     -DCMAKE_INSTALL_PREFIX=$PREFIX \
-    -DCMAKE_PREFIX_PATH=$PREFIX \
+    -DCMAKE_PREFIX_PATH="${STATIC_DEPS:+${STATIC_DEPS};}${PREFIX}" \
     -DWITH_LLVM=yes \
     -DWITH_LLVM_STACKTRACE=no \
     -DWITH_LSP=yes \
