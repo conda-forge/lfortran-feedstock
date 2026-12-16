@@ -1,0 +1,33 @@
+Subject: [PATCH] driver: find Linux link inputs with stat(), not access()
+
+The built-in Linux linker checks for the host's dynamic loader and libc
+with llvm::sys::fs::exists(path), which calls access(). The conda-forge
+linux-aarch64 package is cross-compiled and tested under qemu-user, which
+redirects stat() and open() into QEMU_LD_PREFIX but passes faccessat()
+through to the x86_64 host. The driver then misses
+/lib/ld-linux-aarch64.so.1, falls back to a GCC toolchain that the
+package no longer depends on, and the package test fails:
+
+    could not find a usable host runtime with compiler-rt or a complete
+    GCC toolchain: could not find the GCC C runtime (crtbegin and
+    Scrt1.o/crt1.o)
+
+Check with status(), which calls stat(). LLD opens the files it is given
+with open(), which qemu-user redirects as well.
+
+diff --git a/src/bin/lld_linker.cpp b/src/bin/lld_linker.cpp
+index 84ce25a..39abc7e 100644
+--- a/src/bin/lld_linker.cpp
++++ b/src/bin/lld_linker.cpp
+@@ -73,7 +73,10 @@ std::string arch_of(const std::string &triple) {
+ #ifndef __APPLE__
+ 
+ bool file_exists(const std::string &path) {
+-    return llvm::sys::fs::exists(path);
++    // stat(), not access(): qemu-user redirects only the former into
++    // QEMU_LD_PREFIX, so access() misses the emulated host's loader and libc.
++    llvm::sys::fs::file_status status;
++    return !llvm::sys::fs::status(path, status) && llvm::sys::fs::exists(status);
+ }
+ 
+ std::string strip_trailing_slashes(std::string path) {

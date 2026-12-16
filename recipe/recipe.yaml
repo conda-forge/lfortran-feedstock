@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   name: lfortran
-  version: "0.70.1"
+  version: "0.71.0"
   llvm_version: "22.1.8"
 
 recipe:
@@ -11,10 +11,21 @@ recipe:
 
 source:
   - url: https://github.com/lfortran/lfortran/releases/download/v${{ version }}/${{ name }}-${{ version }}.tar.gz
-    sha256: fdb3933c3f0305a2a93fc6e43b331f44332f3de9132164b4c9518cbb20c1b627
+    sha256: 2b4f979c1f0862245c85c2d283957de92c8f15b3d625fde46e15dae5c25df961
+    patches:
+      # The linux-aarch64 package is tested under qemu-user, which redirects
+      # stat() but not access() into the emulated system root, so the driver
+      # did not find the host loader. To be upstreamed into LFortran.
+      - patches/0001-driver-find-linux-link-inputs-with-stat.patch
   - git: https://github.com/emscripten-core/emsdk.git
     rev: "6.0.9"
     target_directory: emsdk
+  - url: https://download.libsodium.org/libsodium/releases/libsodium-1.0.20.tar.gz
+    sha256: ebb65ef6ca439333c2bb41a0c1990587288da07f6c7fd07cb3a18cc18d30ce19
+    target_directory: thirdparty/libsodium
+  - url: https://downloads.sourceforge.net/project/libuuid/libuuid-1.0.3.tar.gz
+    sha256: 46af3275291091009ad7f1b899de3d0cea0252737550e7919d17237997db5644
+    target_directory: thirdparty/libuuid
 
 build:
   number: 0
@@ -52,8 +63,8 @@ outputs:
           then: zlib
         - if: build_platform != target_platform
           then: zstd-static =1.5.7
-        - if: linux and build_platform != target_platform
-          then: libunwind =1.7.2
+        - if: linux
+          then: compiler-rt22_${{ target_platform }} =${{ llvm_version }}
         - nodejs
         # Adding >=3.10 on Python to prevent generating a build matrix for all Python versions
         - python >=3.10
@@ -65,20 +76,34 @@ outputs:
         - if: not win
           then: lld =${{ llvm_version }}
         - if: linux
-          then: libunwind =1.7.2
+          then:
+            - zeromq-static
+            - libopenssl-static
+            - krb5-static
         - nlohmann_json =3.12.0
         - zlib
         - zstd-static =1.5.7
+      ignore_run_exports:
+        by_name:
+          - if: linux
+            then:
+              - xeus
+              - xeus-zmq
+              - libzlib
+              - zeromq
+              - openssl
+              - krb5
+              - libsodium
+              - libuuid
+              - libgcc
+              - libstdcxx
       run:
-        # Linux and macOS link with the LLD built into lfortran, so clang is
-        # not a runtime dependency. `--linker` uses a compiler the user
-        # installed. Metal compiles with Apple clang, which Conda does not
-        # ship. Windows links with link.exe.
-        # Built-in LLD still needs GCC and glibc startup objects and libraries.
-        - if: linux
-          then:
-            - libgcc-devel_${{ target_platform }}
-            - sysroot_${{ target_platform }} >=${{ c_stdlib_version }}
+        # Linux and macOS link with the LLD built into lfortran, so clang and
+        # gcc are not runtime dependencies. On Linux, dynamic links use
+        # LFortran's bundled CRT startup objects and compiler-rt builtins with
+        # the host's libc.so.6 and libm.so.6. `--linker` and `--linker-crt=gcc`
+        # use a compiler/toolchain the user installed. Metal compiles with Apple
+        # clang, which Conda does not ship. Windows links with link.exe.
         # Windows links zstd dynamically (unix links it statically), so a run
         # dep is required there; the 1.5.x ABI is stable, hence a range, not =.
         - if: win
@@ -105,12 +130,40 @@ outputs:
             then: if not exist %LIBRARY_PREFIX%\libasr\runtime\lfortran_gpu_metal.m exit 1
           - lfortran --help
           - lfortran --version
-          # Ensure the Linux link used this environment, not the runner's /usr.
+          # Ensure the Linux link uses LFortran's bundled CRT and compiler-rt
+          # builtins without needing GCC or a development sysroot.
           - if: linux
             then:
-              - echo "print *, 'Hello'; end" > hello.f90 && lfortran -v hello.f90 -o hello > link.log && ./hello
-              - grep -F "${PREFIX}/lib/gcc/" link.log
-              - grep -F -- "--sysroot=${PREFIX}/" link.log
+              - test -f ${PREFIX}/share/lfortran/lib/lfortran_crt1.o
+              - test -f ${PREFIX}/share/lfortran/lib/crt/libclang_rt.builtins.a
+              - test -f ${PREFIX}/share/lfortran/lib/crt/clang_rt.crtbegin.o
+              - test -f ${PREFIX}/share/lfortran/lib/crt/clang_rt.crtend.o
+              - test -f ${PREFIX}/share/lfortran/lib/crt/compiler-rt-LICENSE.TXT
+              - echo "print *, 'Hello'; end" > hello.f90 && (lfortran -v hello.f90 -o hello > link.log 2>&1 || (cat link.log; exit 1)) && ./hello
+              - grep -F "share/lfortran/lib/lfortran_crt1.o" link.log
+              - grep -F "share/lfortran/lib/crt/libclang_rt.builtins.a" link.log
+              - "! grep -F '/lib/gcc/' link.log"
+              - "! grep -F -- '--sysroot=' link.log"
+              # The dynamic loader lists the libraries itself. `ldd` cannot
+              # read the linux-aarch64 package, which is tested under qemu.
+              - LD_TRACE_LOADED_OBJECTS=1 ${PREFIX}/bin/lfortran > ldd.log && cat ldd.log
+              - grep -F 'libc.so' ldd.log
+              - "! grep -F 'libz.so' ldd.log"
+              - "! grep -F 'libzstd.so' ldd.log"
+              - "! grep -F 'libxeus' ldd.log"
+              - "! grep -F 'libzmq.so' ldd.log"
+              - "! grep -F 'libcrypto.so' ldd.log"
+              - "! grep -F 'libgssapi_krb5.so' ldd.log"
+              - "! grep -F 'libkrb5.so' ldd.log"
+              - "! grep -F 'libstdc++.so' ldd.log"
+              - "! grep -F 'libgcc_s.so' ldd.log"
+              - "! grep -F 'libunwind.so' ldd.log"
+              - "! grep -F 'libuuid.so' ldd.log"
+              - "! grep -F 'libsodium.so' ldd.log"
+              # The compiled program loads the runtime library and what it needs.
+              - LD_TRACE_LOADED_OBJECTS=1 ./hello > ldd_rt.log && cat ldd_rt.log
+              - grep -F 'liblfortran_runtime.so' ldd_rt.log
+              - "! grep -F 'libgcc_s.so' ldd_rt.log"
           - if: osx
             then: echo "print *, 'Hello'; end" > hello.f90 && lfortran hello.f90 && ./hello.out
           - if: osx
@@ -147,7 +200,11 @@ outputs:
 
 about:
   license: BSD-3-Clause
-  license_file: LICENSE
+  license_file:
+    - LICENSE
+    - src/runtime/crt/compiler-rt-LICENSE.TXT
+    - thirdparty/libsodium/LICENSE
+    - thirdparty/libuuid/COPYING
   summary: Modern interactive LLVM-based Fortran compiler
   description: |
     LFortran is a modern open-source (BSD licensed) interactive Fortran
