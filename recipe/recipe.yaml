@@ -12,6 +12,11 @@ recipe:
 source:
   - url: https://github.com/lfortran/lfortran/releases/download/v${{ version }}/${{ name }}-${{ version }}.tar.gz
     sha256: 2b4f979c1f0862245c85c2d283957de92c8f15b3d625fde46e15dae5c25df961
+    patches:
+      # The linux-aarch64 package is tested under qemu-user, which redirects
+      # stat() but not access() into the emulated system root, so the driver
+      # did not find the host loader. To be upstreamed into LFortran.
+      - patches/0001-driver-find-linux-link-inputs-with-stat.patch
   - git: https://github.com/emscripten-core/emsdk.git
     rev: "6.0.9"
     target_directory: emsdk
@@ -134,7 +139,7 @@ outputs:
               - test -f ${PREFIX}/share/lfortran/lib/crt/clang_rt.crtbegin.o
               - test -f ${PREFIX}/share/lfortran/lib/crt/clang_rt.crtend.o
               - test -f ${PREFIX}/share/lfortran/lib/crt/compiler-rt-LICENSE.TXT
-              - echo "print *, 'Hello'; end" > hello.f90 && lfortran -v hello.f90 -o hello > link.log && ./hello
+              - echo "print *, 'Hello'; end" > hello.f90 && (lfortran -v hello.f90 -o hello > link.log 2>&1 || (cat link.log; exit 1)) && ./hello
               - grep -F "share/lfortran/lib/lfortran_crt1.o" link.log
               - grep -F "share/lfortran/lib/crt/libclang_rt.builtins.a" link.log
               - "! grep -F '/lib/gcc/' link.log"
