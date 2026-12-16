@@ -144,7 +144,10 @@ outputs:
               - grep -F "share/lfortran/lib/crt/libclang_rt.builtins.a" link.log
               - "! grep -F '/lib/gcc/' link.log"
               - "! grep -F -- '--sysroot=' link.log"
-              - ldd ${PREFIX}/bin/lfortran > ldd.log && cat ldd.log
+              # The dynamic loader lists the libraries itself. `ldd` cannot
+              # read the linux-aarch64 package, which is tested under qemu.
+              - LD_TRACE_LOADED_OBJECTS=1 ${PREFIX}/bin/lfortran > ldd.log && cat ldd.log
+              - grep -F 'libc.so' ldd.log
               - "! grep -F 'libz.so' ldd.log"
               - "! grep -F 'libzstd.so' ldd.log"
               - "! grep -F 'libxeus' ldd.log"
@@ -157,7 +160,9 @@ outputs:
               - "! grep -F 'libunwind.so' ldd.log"
               - "! grep -F 'libuuid.so' ldd.log"
               - "! grep -F 'libsodium.so' ldd.log"
-              - ldd ${PREFIX}/share/lfortran/lib/liblfortran_runtime.so > ldd_rt.log && cat ldd_rt.log
+              # The compiled program loads the runtime library and what it needs.
+              - LD_TRACE_LOADED_OBJECTS=1 ./hello > ldd_rt.log && cat ldd_rt.log
+              - grep -F 'liblfortran_runtime.so' ldd_rt.log
               - "! grep -F 'libgcc_s.so' ldd_rt.log"
           - if: osx
             then: echo "print *, 'Hello'; end" > hello.f90 && lfortran hello.f90 && ./hello.out
