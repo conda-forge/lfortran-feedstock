@@ -17,6 +17,9 @@ source:
       # stat() but not access() into the emulated system root, so the driver
       # did not find the host loader. To be upstreamed into LFortran.
       - patches/0001-driver-find-linux-link-inputs-with-stat.patch
+  - git: https://github.com/BerkeleyLab/caffeine.git
+    rev: "172e3b915f02588e127dab7fa2fdcd5cf5398bad"
+    target_directory: thirdparty/caffeine
   - git: https://github.com/emscripten-core/emsdk.git
     rev: "6.0.9"
     target_directory: emsdk
@@ -47,6 +50,18 @@ outputs:
         - cmake =3.29.6
         - if: unix
           then: make =4.4.1
+        - if: unix and build_platform == target_platform
+          then:
+            - pkg-config
+            - perl
+            - curl
+            - git
+        - if: linux and build_platform == target_platform
+          then:
+            - fpm =0.12.0
+            - clang =${{ llvm_version }}
+        - if: osx and build_platform == target_platform
+          then: fpm =0.13.0
         - if: build_platform != target_platform
           then: xeus =6.0.1
         - if: build_platform != target_platform
@@ -164,6 +179,27 @@ outputs:
               - LD_TRACE_LOADED_OBJECTS=1 ./hello > ldd_rt.log && cat ldd_rt.log
               - grep -F 'liblfortran_runtime.so' ldd_rt.log
               - "! grep -F 'libgcc_s.so' ldd_rt.log"
+          # Bundled single-node Caffeine + GASNet-EX coarray runtime works out of the box.
+          - if: unix and build_platform == target_platform
+            then:
+              - test -f ${PREFIX}/share/lfortran/caffeine/lib/libcaffeine.a
+              - test -f ${PREFIX}/share/lfortran/caffeine/lib/libgasnet-smp-seq.a
+              - |
+                cat <<'EOF' > coarray_test.f90
+                program coarray_test
+                  implicit none
+                  integer :: x[*]
+                  x = this_image() * 10
+                  sync all
+                  if (this_image() == 1) then
+                    print *, num_images(), x[num_images()]
+                    if (num_images() /= 4) error stop 1
+                    if (x[4] /= 40) error stop 2
+                  end if
+                end program
+                EOF
+              - lfortran --coarray coarray_test.f90 -o coarray_test
+              - GASNET_PSHM_NODES=4 ./coarray_test
           - if: osx
             then: echo "print *, 'Hello'; end" > hello.f90 && lfortran hello.f90 && ./hello.out
           - if: osx
@@ -205,6 +241,7 @@ about:
     - src/runtime/crt/compiler-rt-LICENSE.TXT
     - thirdparty/libsodium/LICENSE
     - thirdparty/libuuid/COPYING
+    - thirdparty/caffeine/LICENSE.txt
   summary: Modern interactive LLVM-based Fortran compiler
   description: |
     LFortran is a modern open-source (BSD licensed) interactive Fortran
