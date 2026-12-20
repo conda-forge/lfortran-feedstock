@@ -17,6 +17,10 @@ source:
       # stat() but not access() into the emulated system root, so the driver
       # did not find the host loader. To be upstreamed into LFortran.
       - patches/0001-driver-find-linux-link-inputs-with-stat.patch
+      # Backport of https://github.com/lfortran/lfortran/pull/21125
+      # (auto-link bundled Caffeine/GASNet-EX on --coarray with user override).
+      # Drop on the next LFortran release.
+      - patches/0002-driver-auto-link-caffeine.patch
   - git: https://github.com/BerkeleyLab/caffeine.git
     rev: "172e3b915f02588e127dab7fa2fdcd5cf5398bad"
     target_directory: thirdparty/caffeine
@@ -182,7 +186,7 @@ outputs:
           # Bundled single-node Caffeine + GASNet-EX coarray runtime works out of the box.
           - if: unix and build_platform == target_platform
             then:
-              - test -f ${PREFIX}/share/lfortran/caffeine/lib/libcaffeine.a
+              - test -f ${PREFIX}/share/lfortran/caffeine/lib/libcaffeine-smp-seq.a
               - test -f ${PREFIX}/share/lfortran/caffeine/lib/libgasnet-smp-seq.a
               - |
                 cat <<'EOF' > coarray_test.f90
