@@ -126,4 +126,33 @@ make -j${CPU_COUNT}
 make install
 if [[ "${CONDA_BUILD_CROSS_COMPILATION:-0}" == 1 ]]; then
     cp ../build-native/src/runtime/*.mod $PREFIX/share/lfortran/lib/
+else
+    # Build Caffeine + GASNet-EX (single-node smp conduit) using Caffeine's own
+    # install.sh, installed separately from liblfortran_runtime under
+    # $PREFIX/share/lfortran/caffeine so users can either use it automatically
+    # with `lfortran --coarray` or override it on HPC clusters.
+    pushd "${SRC_DIR}/thirdparty/caffeine"
+      unset CPPFLAGS FFLAGS
+      # Clear conda-forge's build-time LDFLAGS so GASNet/Caffeine don't embed
+      # build-prefix rpaths; use the freshly installed lfortran as FC.
+      # On Linux use clang (matching ci/test_caffeine.sh) so GASNet does not
+      # inject GCC-only --param flags into GASNET_LDFLAGS.
+      CAFFEINE_CC="${CC}"
+      CAFFEINE_CFLAGS="-fPIC "
+      if [[ "${target_platform:-}" == linux-* ]]; then
+        CAFFEINE_CC="${BUILD_PREFIX}/bin/clang"
+        CAFFEINE_CFLAGS="--target=${HOST} --gcc-toolchain=${BUILD_PREFIX} --sysroot=${BUILD_PREFIX}/${HOST}/sysroot -fPIC "
+      fi
+      FC="${PREFIX}/bin/lfortran" \
+      CC="${CAFFEINE_CC}" \
+      CFLAGS="${CAFFEINE_CFLAGS}" \
+      LDFLAGS="" \
+      ./install.sh \
+        --yes \
+        --without-cxx \
+        --prefix="${PREFIX}/share/lfortran/caffeine" \
+        --verbose \
+        --enable-rpath
+    popd
+    ln -sf ../share/lfortran/caffeine/bin/gasnetrun_smp "${PREFIX}/bin/gasnetrun_smp"
 fi
