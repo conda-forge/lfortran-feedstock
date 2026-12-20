@@ -35,7 +35,7 @@ source:
     target_directory: thirdparty/libuuid
 
 build:
-  number: 1
+  number: 2
 
 outputs:
   - package:
