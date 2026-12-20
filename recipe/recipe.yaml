@@ -56,7 +56,7 @@ outputs:
           then: make =4.4.1
         - if: unix and build_platform == target_platform
           then:
-            - pkg-config
+            - pkgconf
             - perl
             - curl
             - git
